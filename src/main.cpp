@@ -3187,19 +3187,19 @@ void pre_auton(void) {
 const double AUTON_S1_FWD_CM          = 38.0;   // Step 1:  Move forward (cm)
 const double AUTON_S1_LIFT_AFTER_CM   = 10.0;   // Step 1b: Start lifting after driving this many cm
 const double AUTON_S2_LIFT_DEG        = 200.0;  // Step 2:  Lift DR4B up (deg)
-const double AUTON_S3_TURN_DEG        = 90.0;   // Step 3:  Turn 90 deg right
+const double AUTON_S3_TURN_DEG        = -90.0;  // Step 3:  Turn 90 deg left (mirrored)
 const double AUTON_S4_FWD_CM          = 39.0;   // Step 4:  Move forward to drop spot (cm)
 const double AUTON_S5_LOWER_DEG       = 0.0;    // Step 5:  Lower DR4B all the way down before dropping (deg)
 // Step 6: Drop cone #1 (opens claw fully & calibrates open zero)
 
-// ---- Cone #2 (Back out, pick up second cone, turn left, score, back away) ----
+// ---- Cone #2 (Back out, pick up second cone, turn right, score, back away) ----
 const double AUTON_S7_BACK_CM         = 38.0;   // Step 7a: Move backwards away from goal (cm)
 const double AUTON_S7_PICKUP_LIFT_DEG = 0.0;    // Step 7b: Lower DR4B to floor pickup height (deg)
-const double AUTON_S8_TURN_DEG        = -90.0;  // Step 8:  Turn 90 deg left
+const double AUTON_S8_TURN_DEG        = 90.0;   // Step 8:  Turn 90 deg right (mirrored)
 const double AUTON_S9_FWD_CM          = 40.0;   // Step 9:  Move forward to second cone (cm)
 // Step 10: Pick up cone #2 (closes claw)
 const double AUTON_S11_LIFT_DEG       = 280.0;  // Step 11a: Lift DR4B with cone #2 (deg)
-const double AUTON_S11_TURN_DEG       = -125.0;  // Step 11b: Turn left toward goal (deg, negative = left)
+const double AUTON_S11_TURN_DEG       = 125.0;  // Step 11b: Turn right toward goal (deg, positive = right, mirrored)
 const double AUTON_S12_FWD_CM         = 52.0;   // Step 12a: Move forward to drop spot (cm)
 const double AUTON_S12_DROP_DEG       = 200.0;  // Step 12b: Lower DR4B to drop height (deg; match S11 if no lower)
 // Step 13: Let go (open claw) & back up a bit
@@ -3221,7 +3221,7 @@ void autonomous(void) {
     // --- Cone #1 ---
     // Step 1 & 2: Drive forward X cm, starting to lift after AUTON_S1_LIFT_AFTER_CM
     autonDriveAndLiftCm(AUTON_S1_FWD_CM, AUTON_S2_LIFT_DEG, AUTON_S1_LIFT_AFTER_CM);
-    autonTurn(AUTON_S3_TURN_DEG);               // Step 3: Turn 90 deg right
+    autonTurn(AUTON_S3_TURN_DEG);               // Step 3: Turn 90 deg left (mirrored)
     autonDriveCm(AUTON_S4_FWD_CM);              // Step 4: Move forward X cm
     autonLiftTo(AUTON_S5_LOWER_DEG);            // Step 5: Lower DR4B all the way down
     autonClawOpen();                            // Step 6: Drop cone #1
@@ -3229,11 +3229,11 @@ void autonomous(void) {
     // --- Cone #2 ---
     autonDriveCm(-AUTON_S7_BACK_CM);            // Step 7a: Move backwards X cm
     autonLiftTo(AUTON_S7_PICKUP_LIFT_DEG);      // Step 7b: Lower DR4B to pickup height
-    autonTurn(AUTON_S8_TURN_DEG);               // Step 8:  Turn 90 deg left
+    autonTurn(AUTON_S8_TURN_DEG);               // Step 8:  Turn 90 deg right (mirrored)
     autonDriveCm(AUTON_S9_FWD_CM);              // Step 9:  Move forward X cm
     autonClawClose();                           // Step 10: Pick up cone #2
     autonLiftTo(AUTON_S11_LIFT_DEG);            // Step 11a: Lift cone #2
-    autonTurn(AUTON_S11_TURN_DEG);              // Step 11b: Turn left X deg
+    autonTurn(AUTON_S11_TURN_DEG);              // Step 11b: Turn right X deg (mirrored)
     autonDriveCm(AUTON_S12_FWD_CM);             // Step 12a: Move forward X cm
     autonLiftTo(AUTON_S12_DROP_DEG);            // Step 12b: Lower to drop height
     autonClawOpen();                            // Step 13a: Let go
