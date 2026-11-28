@@ -206,8 +206,8 @@ const int    INERTIAL_SENSOR_PORT     = vex::PORT5; // Mount flat & rigid on mai
 const double IMU_ROTATION_SIGN        = 1.0;        // Flip to -1.0 ONLY if IMU is mounted upside-down
 const int    IMU_CALIBRATE_TIMEOUT_MS = 3500;       // Max wait during pre_auton calibration
 
-// ---- Master Auton Speed Scale (0.50 = half speed, 0.625 = 1.25x faster, 1.00 = full match speed) ----
-const double AUTON_SPEED_SCALE = 0.625;
+// ---- Master Auton Speed Scale (0.50 = half speed, 0.85 = brisk match pace, 1.00 = full match speed) ----
+const double AUTON_SPEED_SCALE = 0.85;
 
 // ---- Drivetrain Distance & Turn Calibration ----
 const double CM_PER_INCH                = 2.54;
@@ -221,7 +221,7 @@ const double AUTON_DRIVE_KP              = 0.45;  // Distance deceleration gain 
 const double AUTON_DRIVE_KD              = 0.03;  // Damping gain to prevent distance overshoot
 const double AUTON_DRIVE_MIN_SPEED_PCT   = 14.0;  // Minimum speed floor so wheels finish cleanly on tiles
 const double AUTON_DRIVE_TOLERANCE_DEG   = 6.0;   // Finish tolerance (~0.5 cm on 4" wheels)
-const int    AUTON_DRIVE_SETTLE_MS       = 50;    // Brief brake settle before next command
+const int    AUTON_DRIVE_SETTLE_MS       = 30;    // Brief brake settle before next command
 const int    AUTON_DRIVE_TIMEOUT_MS      = 6000;  // Safety timeout per drive move
 const double AUTON_DRIVE_HEADING_KP      = 1.60;  // IMU heading-lock gain (% per deg drift)
 const double AUTON_DRIVE_MAX_STEER_TRIM  = 18.0;  // Max steering correction (%)
@@ -237,9 +237,9 @@ const double AUTON_TURN_KD               = 0.055; // Derivative damping prevents
 const double AUTON_TURN_INTEGRAL_ZONE    = 8.0;   // Only integrate inside +/-8 deg of target
 const double AUTON_TURN_INTEGRAL_MAX_PCT = 10.0;  // Anti-windup cap (%)
 const double AUTON_TURN_MIN_SPEED_PCT    = 14.0;  // Minimum turn floor to overcome tile friction
-const double AUTON_TURN_ACCEL_PPS        = 350.0; // Smooth turn takeoff ramp (% per sec)
+const double AUTON_TURN_ACCEL_PPS        = 420.0; // Smooth turn takeoff ramp (% per sec)
 const double AUTON_TURN_TOLERANCE_DEG    = 1.5;   // Target heading band (+/-1.5 deg)
-const int    AUTON_TURN_SETTLE_MS        = 60;    // Hold inside band before continuing
+const int    AUTON_TURN_SETTLE_MS        = 40;    // Hold inside band before continuing
 const int    AUTON_TURN_TIMEOUT_MS       = 3500;  // Safety timeout per turn
 
 // ---- Auton DR4B Lift Speeds ----
