@@ -206,8 +206,8 @@ const int    INERTIAL_SENSOR_PORT     = vex::PORT5; // Mount flat & rigid on mai
 const double IMU_ROTATION_SIGN        = 1.0;        // Flip to -1.0 ONLY if IMU is mounted upside-down
 const int    IMU_CALIBRATE_TIMEOUT_MS = 3500;       // Max wait during pre_auton calibration
 
-// ---- Master Auton Speed Scale (0.50 = half speed, 0.85 = brisk match pace, 1.00 = full match speed) ----
-const double AUTON_SPEED_SCALE = 0.85;
+// ---- Master Auton Speed Scale (0.50 = half speed, 0.92 = fast match pace, 1.00 = full match speed) ----
+const double AUTON_SPEED_SCALE = 0.92;
 
 // ---- Drivetrain Distance & Turn Calibration ----
 const double CM_PER_INCH                = 2.54;

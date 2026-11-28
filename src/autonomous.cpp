@@ -631,11 +631,11 @@ const double AUTON_S5_LOWER_DEG       = 0.0;    // Step 5:  Lower DR4B all the w
 const double AUTON_S7_BACK_CM         = 38.0;   // Step 7a: Move backwards away from goal (cm)
 const double AUTON_S7_PICKUP_LIFT_DEG = 0.0;    // Step 7b: Lower DR4B to floor pickup height (deg)
 const double AUTON_S8_TURN_DEG        = -90.0;  // Step 8:  Turn 90 deg left
-const double AUTON_S9_FWD_CM          = 40.0;   // Step 9:  Move forward to second cone (cm)
+const double AUTON_S9_FWD_CM          = 37.0;   // Step 9:  Move forward to second cone (cm)
 // Step 10: Pick up cone #2 (closes claw)
 const double AUTON_S11_LIFT_DEG       = 280.0;  // Step 11a: Lift DR4B with cone #2 (deg)
 const double AUTON_S11_TURN_DEG       = -125.0; // Step 11b: Turn left toward goal (deg, negative = left)
-const double AUTON_S12_FWD_CM         = 52.0;   // Step 12a: Move forward to drop spot (cm)
+const double AUTON_S12_FWD_CM         = 56.0;   // Step 12a: Move forward to drop spot (cm)
 const double AUTON_S12_DROP_DEG       = 200.0;  // Step 12b: Lower DR4B to drop height (deg; match S11 if no lower)
 // Step 13: Let go (open claw) & back up a bit
 const double AUTON_S13_BACK_CM        = 30.0;   // Step 13:  Back up after release (cm)
