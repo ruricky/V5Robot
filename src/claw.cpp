@@ -79,8 +79,10 @@ MoveResult engageFirmClawGrip() {
     // Brief gentle transition preload so gear backlash settles before latching cool V5 hold
     const double preloadV = (tempC >= CLAW_TEMP_WARM_C) ? CLAW_WARM_SQUEEZE_VOLTS
                                                         : CLAW_HOLD_SQUEEZE_VOLTS;
+    const int baseHoldTorque = autonActive ? AUTON_CLAW_HOLD_TORQUE_PCT
+                                           : CLAW_PASSIVE_HOLD_TORQUE_PCT;
     const int holdTorque = (tempC >= CLAW_TEMP_WARM_C) ? CLAW_WARM_HOLD_TORQUE_PCT
-                                                       : CLAW_PASSIVE_HOLD_TORQUE_PCT;
+                                                       : baseHoldTorque;
     ClawMotor.setMaxTorque(holdTorque, percent);
     ClawMotor.spin(forward, preloadV, voltageUnits::volt);
     const double settleStartMs = Brain.Timer.time(msec);
@@ -208,14 +210,23 @@ void maintainClawGrip() {
         }
     }
 
-    // Layer 2: On-demand bump re-cinch (brief pulse if a bump pries jaws open > 2.5 deg)
-    const int holdTorque = (tempC >= CLAW_TEMP_WARM_C) ? CLAW_WARM_HOLD_TORQUE_PCT
-                                                       : CLAW_PASSIVE_HOLD_TORQUE_PCT;
+    // Layer 2: On-demand bump re-cinch (tighter & stronger during 15s auton so cone never slips)
+    const int    baseHoldTorque    = autonActive ? AUTON_CLAW_HOLD_TORQUE_PCT
+                                                 : CLAW_PASSIVE_HOLD_TORQUE_PCT;
+    const int    holdTorque        = (tempC >= CLAW_TEMP_WARM_C) ? CLAW_WARM_HOLD_TORQUE_PCT
+                                                                 : baseHoldTorque;
+    const double slipThreshDeg     = autonActive ? AUTON_CLAW_RECINCH_SLIP_DEG
+                                                 : CLAW_RECINCH_SLIP_DEG;
+    const int    recinchCooldownMs = autonActive ? AUTON_CLAW_RECINCH_COOLDOWN_MS
+                                                 : CLAW_RECINCH_COOLDOWN_MS;
     if (clawRecinching) {
         if (curPos >= clawTightestPosDeg - 0.5 || (nowMs - clawRecinchStartMs) >= CLAW_RECINCH_MAX_MS) {
             clawRecinching       = false;
             clawLastRecinchEndMs = nowMs;
-            clawTightestPosDeg   = curPos;
+            // Never relax clawTightestPosDeg looser after a bump; only tighten if deeper
+            if (curPos > clawTightestPosDeg) {
+                clawTightestPosDeg = curPos;
+            }
             clawInPassiveHold    = true;
             ClawMotor.setMaxTorque(holdTorque, percent);
             ClawMotor.stop(TARGET_STOP_MODE);
@@ -228,8 +239,8 @@ void maintainClawGrip() {
         return;
     }
 
-    if (curPos < clawTightestPosDeg - CLAW_RECINCH_SLIP_DEG &&
-        (nowMs - clawLastRecinchEndMs) >= CLAW_RECINCH_COOLDOWN_MS) {
+    if (curPos < clawTightestPosDeg - slipThreshDeg &&
+        (nowMs - clawLastRecinchEndMs) >= recinchCooldownMs) {
         clawRecinching     = true;
         clawRecinchStartMs = nowMs;
         const double recinchV = (tempC >= CLAW_TEMP_WARM_C) ? CLAW_WARM_RECINCH_VOLTS

@@ -391,7 +391,7 @@ bool Dr4bMoveController::step(double dtSec) {
 
     // Low-pass filtered velocity on RAW average avoids zero-shift spikes & encoder step noise
     const double rawVel = (rawAvg - prevPos) / dtSec;
-    filteredVelDegSec   = 0.65 * filteredVelDegSec + 0.35 * rawVel;
+    filteredVelDegSec   = 0.78 * filteredVelDegSec + 0.22 * rawVel;
     const double absVel = (filteredVelDegSec < 0.0) ? -filteredVelDegSec : filteredVelDegSec;
 
     // Fast one-way upward hop (Macro XX): latch hold the moment we reach/clear target
@@ -495,17 +495,31 @@ bool Dr4bMoveController::step(double dtSec) {
         }
     }
 
-    // Smooth acceleration takeoff from breakaway floor; instant decel so PID lands cleanly
+    // Smooth acceleration takeoff and chatter-free deceleration (extra smooth in autonomous)
     const double desiredMag = (desiredSigned < 0.0) ? -desiredSigned : desiredSigned;
-    const double accelStep  = DR4B_MACRO_ACCEL_PCT_PER_SEC * dtSec;
-    if (desiredMag > cmdMagPct) {
-        const double breakaway = goingUp ? DR4B_PREC_MIN_UP_PCT : DR4B_PREC_MIN_DOWN_PCT;
-        if (cmdMagPct < breakaway) {
-            cmdMagPct = breakaway;
+    if (autonMode) {
+        const double accelStep = DR4B_AUTON_ACCEL_PCT_PER_SEC * dtSec;
+        const double decelStep = DR4B_AUTON_DECEL_PCT_PER_SEC * dtSec;
+        if (desiredMag > cmdMagPct) {
+            const double startFloor = goingUp ? DR4B_AUTON_START_UP_PCT : DR4B_AUTON_START_DOWN_PCT;
+            if (cmdMagPct < startFloor) {
+                cmdMagPct = startFloor;
+            }
+            cmdMagPct = slewToward(cmdMagPct, desiredMag, accelStep);
+        } else {
+            cmdMagPct = slewToward(cmdMagPct, desiredMag, decelStep);
         }
-        cmdMagPct = slewToward(cmdMagPct, desiredMag, accelStep);
     } else {
-        cmdMagPct = desiredMag;
+        const double accelStep = DR4B_MACRO_ACCEL_PCT_PER_SEC * dtSec;
+        if (desiredMag > cmdMagPct) {
+            const double breakaway = goingUp ? DR4B_PREC_MIN_UP_PCT : DR4B_PREC_MIN_DOWN_PCT;
+            if (cmdMagPct < breakaway) {
+                cmdMagPct = breakaway;
+            }
+            cmdMagPct = slewToward(cmdMagPct, desiredMag, accelStep);
+        } else {
+            cmdMagPct = desiredMag;
+        }
     }
 
     currentDr4bCmdPct = goingUp ? cmdMagPct : -cmdMagPct;
