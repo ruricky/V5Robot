@@ -76,10 +76,15 @@ const double CLAW_WARM_RECINCH_VOLTS      = 4.5;   // Reduced recovery clamp vol
 const int    CLAW_RECINCH_TORQUE_PCT      = 70;    // Torque cap during bump recovery pulse
 const int    CLAW_RECINCH_MAX_MS          = 110;   // Short bump re-cinch pulse, then immediately re-locks hold
 const int    CLAW_RECINCH_COOLDOWN_MS     = 1200;  // Minimum gap between bump re-cinch pulses
-const int    CLAW_PASSIVE_HOLD_TORQUE_PCT = 55;    // Cool V5 hold torque (firm lock, ~70-85% less heat)
+const int    CLAW_PASSIVE_HOLD_TORQUE_PCT = 55;    // Cool V5 hold torque in Driver Control
 const int    CLAW_WARM_HOLD_TORQUE_PCT    = 45;    // Reduced V5 hold torque when warm
 const int    CLAW_EMPTY_HOLD_TORQUE_PCT   = 35;    // Light hold torque when closed empty
 const int    CLAW_HOT_HOLD_TORQUE_PCT     = 45;    // Safe passive hold torque if claw motor gets hot
+
+// Stronger 15-second autonomous claw lock so the preloaded cone never slips before the drop spot
+const int    AUTON_CLAW_HOLD_TORQUE_PCT     = 80;  // Firm V5 hold lock during 15s auton (thermal guard still active)
+const double AUTON_CLAW_RECINCH_SLIP_DEG    = 1.2; // Re-cinch immediately if jaws budge > 1.2 deg in auton
+const int    AUTON_CLAW_RECINCH_COOLDOWN_MS = 350; // Fast recovery between bump re-cinches during 15s auton
 
 // Claw-specific thermal thresholds (tuned for 5.5W motor — stays well below VEX's 55C throttle)
 const double CLAW_TEMP_WARM_C             = 38.0;  // Step down cinch voltage & hold torque early
@@ -207,7 +212,11 @@ const double DR4B_PREC_MIN_UP_PCT         = 16.0;  // Gentle upward floor so lif
 const double DR4B_PREC_MIN_DOWN_PCT       = 12.0;  // Controlled minimum downward speed (%)
 const double DR4B_PREC_MAX_UP_PCT         = 75.0;  // Max upward speed during precision lift (%)
 const double DR4B_PREC_MAX_DOWN_PCT       = 42.0;  // Controlled downward speed during precision move (%)
-const double DR4B_MACRO_ACCEL_PCT_PER_SEC = 340.0; // Smooth acceleration ramp on takeoff
+const double DR4B_MACRO_ACCEL_PCT_PER_SEC = 340.0; // Smooth acceleration ramp on driver macro takeoff
+const double DR4B_AUTON_ACCEL_PCT_PER_SEC = 230.0; // Extra-smooth DR4B acceleration in auton (no cone shake)
+const double DR4B_AUTON_DECEL_PCT_PER_SEC = 380.0; // Smooth DR4B deceleration in auton (no velocity chatter)
+const double DR4B_AUTON_START_UP_PCT      = 6.0;   // Gentle upward takeoff floor in auton (no sudden jolt)
+const double DR4B_AUTON_START_DOWN_PCT    = 5.0;   // Gentle downward takeoff floor in auton
 const double DR4B_PREC_TOLERANCE_DEG      = 6.0;   // Reliable landing band (~1 deg arm angle, zero hunting)
 const int    DR4B_PREC_SETTLE_MS          = 30;    // Quick hold confirmation inside band
 const int    DR4B_PREC_STALL_GRACE_MS     = 250;   // Spin-up grace before stall protection
@@ -232,32 +241,49 @@ const double AUTON_DRIVE_DISTANCE_SCALE = 1.00; // Tune if actual cm != commande
 const double AUTON_TRACK_WIDTH_IN       = 12.5; // Fallback ONLY if IMU is unplugged (wheel-to-wheel width)
 const double AUTON_ENCODER_TURN_SCALE   = 1.00; // Fallback ONLY if IMU is unplugged
 
-// ---- Straight Drive PID & Heading-Hold Tuning ----
-const double AUTON_DRIVE_DEFAULT_SPEED   = 60.0 * AUTON_SPEED_SCALE; // Default straight drive speed (%)
-const double AUTON_DRIVE_KP              = 0.45;  // Distance deceleration gain (% per motor deg remaining)
-const double AUTON_DRIVE_KD              = 0.03;  // Damping gain to prevent distance overshoot
-const double AUTON_DRIVE_MIN_SPEED_PCT   = 14.0;  // Minimum speed floor so wheels finish cleanly on tiles
-const double AUTON_DRIVE_TOLERANCE_DEG   = 6.0;   // Finish tolerance (~0.5 cm on 4" wheels)
-const int    AUTON_DRIVE_SETTLE_MS       = 30;    // Brief brake settle before next command
+// ---- Straight Drive PID & Heading-Hold Tuning (Smooth, Zero-Jerk) ----
+const double AUTON_DRIVE_DEFAULT_SPEED   = 58.0 * AUTON_SPEED_SCALE; // Smooth, fast match drive speed (%)
+const double AUTON_DRIVE_KP              = 0.42;  // Smooth distance deceleration gain (% per motor deg remaining)
+const double AUTON_DRIVE_KD              = 0.032; // Damping gain to prevent distance overshoot
+const double AUTON_DRIVE_MIN_SPEED_PCT   = 10.0;  // Soft landing floor so brake stop never jerks the robot
+const double AUTON_DRIVE_START_PCT       = 6.0;   // Gentle initial takeoff speed before slewing up
+const double AUTON_DRIVE_ACCEL_LOW_PPS   = 260.0; // Smooth drive accel when DR4B is low (% per sec)
+const double AUTON_DRIVE_ACCEL_HIGH_PPS  = 120.0; // Extra-gentle anti-tip drive accel when DR4B is high
+const double AUTON_DRIVE_DECEL_MULT      = 1.65;  // Smooth decel slew multiplier (eliminates D-term chatter)
+const double AUTON_DRIVE_TOLERANCE_DEG   = 5.0;   // Finish tolerance (~0.45 cm on 4" wheels)
+const int    AUTON_DRIVE_SETTLE_MS       = 40;    // Clean brake settle before next command
 const int    AUTON_DRIVE_TIMEOUT_MS      = 6000;  // Safety timeout per drive move
-const double AUTON_DRIVE_HEADING_KP      = 1.60;  // IMU heading-lock gain (% per deg drift)
-const double AUTON_DRIVE_MAX_STEER_TRIM  = 18.0;  // Max steering correction (%)
+const double AUTON_DRIVE_HEADING_KP      = 1.50;  // IMU heading-lock gain (% per deg drift)
+const double AUTON_DRIVE_MAX_STEER_TRIM  = 16.0;  // Max steering correction (%)
+const double AUTON_DRIVE_STEER_SLEW_PPS  = 140.0; // Smooth steering trim slew (% per sec)
 const int    AUTON_DRIVE_STALL_GRACE_MS  = 300;   // Spin-up grace before obstacle stall check
 const int    AUTON_DRIVE_STALL_WINDOW_MS = 250;   // Stall confirmation window (ms)
 const double AUTON_DRIVE_STALL_DEG       = 2.0;   // Min wheel deg moved per window
 
-// ---- IMU Turn PID Tuning ----
-const double AUTON_TURN_DEFAULT_SPEED    = 50.0 * AUTON_SPEED_SCALE; // Default turn speed (%)
-const double AUTON_TURN_KP               = 0.65;  // Proportional turn gain (% per deg error)
-const double AUTON_TURN_KI               = 0.15;  // Light integral trims final tile-scrub friction
+// ---- IMU Turn PID Tuning (Smooth, Zero-Whip) ----
+const double AUTON_TURN_DEFAULT_SPEED    = 46.0 * AUTON_SPEED_SCALE; // Smooth, controlled turn speed (%)
+const double AUTON_TURN_KP               = 0.60;  // Proportional turn gain (% per deg error)
+const double AUTON_TURN_KI               = 1.80;  // Integral smoothly overcomes tile scrub on small trims
 const double AUTON_TURN_KD               = 0.055; // Derivative damping prevents turn overshoot
-const double AUTON_TURN_INTEGRAL_ZONE    = 8.0;   // Only integrate inside +/-8 deg of target
-const double AUTON_TURN_INTEGRAL_MAX_PCT = 10.0;  // Anti-windup cap (%)
-const double AUTON_TURN_MIN_SPEED_PCT    = 14.0;  // Minimum turn floor to overcome tile friction
-const double AUTON_TURN_ACCEL_PPS        = 420.0; // Smooth turn takeoff ramp (% per sec)
-const double AUTON_TURN_TOLERANCE_DEG    = 1.5;   // Target heading band (+/-1.5 deg)
-const int    AUTON_TURN_SETTLE_MS        = 40;    // Hold inside band before continuing
+const double AUTON_TURN_INTEGRAL_ZONE    = 10.0;  // Only integrate inside +/-10 deg of target
+const double AUTON_TURN_INTEGRAL_MAX_PCT = 12.0;  // Anti-windup cap (%)
+const double AUTON_TURN_MIN_SPEED_PCT    = 11.0;  // Gentle minimum turn floor (I-term adds smoothly if sticky)
+const double AUTON_TURN_START_PCT        = 5.0;   // Soft initial turn takeoff (eliminates rotational snap)
+const double AUTON_TURN_ACCEL_PPS        = 220.0; // Smooth turn takeoff ramp (% per sec)
+const double AUTON_TURN_DECEL_PPS        = 360.0; // Smooth turn decel ramp (% per sec)
+const double AUTON_TURN_TOLERANCE_DEG    = 1.2;   // Target heading band (+/-1.2 deg)
+const int    AUTON_TURN_SETTLE_MS        = 45;    // Hold inside band before continuing
 const int    AUTON_TURN_TIMEOUT_MS       = 3500;  // Safety timeout per turn
+
+// ---- High-Accuracy Realignment & Safe Drop-Spot Guard ----
+const double AUTON_REALIGN_HEADING_TOL_DEG = 0.8;  // Tight +/-0.8 deg heading lock during realignment
+const double AUTON_REALIGN_DRIVE_TOL_DEG   = 3.5;  // Tight ~0.3 cm start-line tolerance during realignment
+const double AUTON_REALIGN_DRIVE_SPEED_PCT = 36.0; // Controlled speed when returning to starting line
+const double AUTON_REALIGN_TURN_SPEED_PCT  = 34.0; // Controlled speed for precise heading realignment
+const double AUTON_DROP_MAX_POS_ERR_CM     = 6.0;  // Refuse to open claw if > 6 cm off drop distance
+const double AUTON_DROP_MAX_HEADING_ERR    = 6.0;  // Refuse to open claw if > 6 deg off drop heading
+const double AUTON_DROP_MAX_LIFT_ERR_DEG   = 15.0; // Refuse to open claw if DR4B didn't reach drop height
+const int    AUTON_PRE_DROP_SETTLE_MS      = 60;   // Steady pause before opening claw at the drop spot
 
 // ---- Auton DR4B Lift Speeds ----
 const double AUTON_LIFT_UP_SPEED_PCT   = DR4B_PREC_MAX_UP_PCT * AUTON_SPEED_SCALE;
