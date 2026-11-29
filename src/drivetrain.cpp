@@ -4,10 +4,12 @@
 
 using namespace vex;
 
-int    speedLevel           = DRIVE_FAST_SPEED_LEVEL; // 1 = 10%, 2 = 20%, ..., 10 = 100%
-int    driveSpeedPercent    = speedLevel * 10;
-double currentLeftDrivePct  = 0.0;
-double currentRightDrivePct = 0.0;
+int           speedLevel              = DRIVE_FAST_SPEED_LEVEL; // 1 = 10%, 2 = 20%, ..., 10 = 100%
+int           driveSpeedPercent       = speedLevel * 10;
+double        currentLeftDrivePct     = 0.0;
+double        currentRightDrivePct    = 0.0;
+volatile bool driveReversed           = false;
+static double lastDriveReversePressMs = 0.0;
 
 double getAntiTipHeightRatio(double liftDeg) {
     if (liftDeg <= ANTITIP_START_HEIGHT_DEG) return 0.0;
@@ -64,6 +66,11 @@ double driveInchesToMotorDeg(double inches) {
     return (inches / wheelCircumferenceIn) * 360.0 * DRIVE_GEAR_RATIO;
 }
 
+double driveMotorDegToInches(double motorDeg) {
+    const double wheelCircumferenceIn = 3.14159265 * DRIVE_WHEEL_DIAMETER_IN;
+    return (motorDeg / (360.0 * DRIVE_GEAR_RATIO)) * wheelCircumferenceIn;
+}
+
 void stopAllDriveMotors(brakeType mode) {
     leftAxle2.stop(mode);
     leftAxle3.stop(mode);
@@ -83,7 +90,8 @@ void restoreDriveCoastMode() {
 
 void updateSpeedDisplay() {
     Controller1.Screen.setCursor(3, 1);
-    Controller1.Screen.print("Spd: Lvl %2d (%3d%%) ", speedLevel, driveSpeedPercent);
+    Controller1.Screen.print("Spd:%2d %3d%% [%s] ",
+                             speedLevel, driveSpeedPercent, driveReversed ? "REV" : "FWD");
 }
 
 void increaseSpeed() {
@@ -116,4 +124,25 @@ void setDriveSpeedSlow() {
     speedLevel        = DRIVE_SLOW_SPEED_LEVEL;
     driveSpeedPercent = speedLevel * 10;
     updateSpeedDisplay();
+}
+
+void resetDriveDirection() {
+    driveReversed           = false;
+    lastDriveReversePressMs = 0.0;
+}
+
+// Double-tap Button A within DRIVE_REVERSE_DOUBLE_CLICK_MS (1s) to reverse drivetrain direction
+void onDriveReverseAPressed() {
+    if (!canRunDriverControl()) return;
+
+    const double nowMs = Brain.Timer.time(msec);
+    if (lastDriveReversePressMs > 0.0 &&
+        (nowMs - lastDriveReversePressMs) <= DRIVE_REVERSE_DOUBLE_CLICK_MS) {
+        driveReversed           = !driveReversed;
+        lastDriveReversePressMs = 0.0;
+        updateSpeedDisplay();
+        Controller1.rumble(driveReversed ? ".." : ".");
+    } else {
+        lastDriveReversePressMs = nowMs;
+    }
 }

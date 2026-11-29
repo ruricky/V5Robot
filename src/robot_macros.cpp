@@ -16,6 +16,7 @@ volatile bool        xxUpgradeRequested     = false;
 volatile MacroAction pendingMacroAction     = MacroAction::none;
 double               lastClawXPressMs       = 0.0;
 double               lastClawCloseStartMs   = 0.0;
+// static bool       clawPreloadCinched     = false; // Commented out (only used by Macro A)
 
 // Universal abort check for ALL driver macros: L1 or R1 (or field disable) instantly aborts
 bool isMacroAbortRequested() {
@@ -43,6 +44,7 @@ void resetMacroState() {
     pendingMacroAction    = MacroAction::none;
     lastClawXPressMs      = 0.0;
     lastClawCloseStartMs  = 0.0;
+    // clawPreloadCinched = false; // Commented out (only used by Macro A)
 }
 
 void DriveMoveController::init(double distanceInches,
@@ -114,10 +116,13 @@ bool DriveMoveController::step(double dtSec) {
             return false;
         }
 
-        // Stall detection: bar contact for push macros, obstacle guard for reverse backup
-        const int    stallGraceMs  = enableContactHold ? MACRO_PUSH_STALL_GRACE_MS  : 250;
-        const int    stallWindowMs = enableContactHold ? MACRO_PUSH_STALL_WINDOW_MS : 220;
-        const double stallDeg      = enableContactHold ? MACRO_PUSH_STALL_DEG       : 2.0;
+        // Stall detection: obstacle guard for reverse backup (Macro A contactHold constants commented out)
+        // const int    stallGraceMs  = enableContactHold ? MACRO_PUSH_STALL_GRACE_MS  : 250;
+        // const int    stallWindowMs = enableContactHold ? MACRO_PUSH_STALL_WINDOW_MS : 220;
+        // const double stallDeg      = enableContactHold ? MACRO_PUSH_STALL_DEG       : 2.0;
+        const int    stallGraceMs  = 250;
+        const int    stallWindowMs = 220;
+        const double stallDeg      = 2.0;
 
         if (nowMs - startTimeMs < stallGraceMs) {
             lastStallAvgDeg  = avgTraveled;
@@ -187,6 +192,7 @@ bool DriveMoveController::step(double dtSec) {
     return true;
 }
 
+/* Commented out (only used by Macro A)
 // Blocking encoder drive wrapper (used by Macro A)
 MoveResult driveMacroDistance(double distanceInches,
                               double speedPct,
@@ -207,6 +213,7 @@ MoveResult driveMacroDistance(double distanceInches,
     }
     return ctrl.result;
 }
+*/
 
 // Step 2 of Macro 1 (XX): Instantly lift DR4B AND back up simultaneously!
 void runXXPostCloseSequence() {
@@ -348,7 +355,8 @@ void runClawToggleOrXX() {
     macroIsRunning = false;
 }
 
-// Macro 2 (Button A): Ensure claw closed completely -> exact DR4B height -> forward bar push
+/* ---- Macro 2 (Button A) COMMENTED OUT — Button A double-tap now reverses drivetrain ----
+// Macro 2 (Button A): Strike -> Moderate Backup -> Full Reset to Original Pos (Ready for next A press)
 void runBarPushMacro() {
     if (isMacroAbortRequested()) {
         if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
@@ -357,9 +365,9 @@ void runBarPushMacro() {
 
     bool closedClawNow = false;
 
-    // Step 1: Ensure the claw is closed & cinched firmly before lifting
-    // (also cinches a hand-placed preloaded cone if Driver Control started without auton)
-    if (clawState.isAtFirst() || (clawNeedsFullOpen && !clawActiveGripEnabled)) {
+    // Step 1: Ensure the claw is closed firmly before lifting (skipped on repeat strikes if already closed)
+    if (clawState.isAtFirst() ||
+        (clawNeedsFullOpen && !clawPreloadCinched && !clawActiveGripEnabled)) {
         clawIsMoving = true;
         const MoveResult clawRes = closeClawOnAnyObject();
         clawIsMoving = false;
@@ -381,7 +389,8 @@ void runBarPushMacro() {
         }
 
         clawState.setAtFirst(false);
-        closedClawNow = true;
+        clawPreloadCinched = true;
+        closedClawNow      = true;
     }
 
     if (isMacroAbortRequested()) {
@@ -390,11 +399,31 @@ void runBarPushMacro() {
         return;
     }
 
-    // Step 2: Lift/move DR4B crisply to exact target height (no screen-radio lag before starting)
+    // Step 2a: If physical bottom stop hasn't been confirmed yet, do a quick bottom tap
+    // so 0.0 deg is guaranteed to be the real physical bottom stop before lifting to 210 deg.
     dr4bIsMoving = true;
+    if (!dr4bBottomConfirmed) {
+        const MoveResult homeRes = lowerDr4bToBottomAndZero(true);
+        if (homeRes != MoveResult::reachedTarget) {
+            dr4bIsMoving = false;
+            if (closedClawNow) updateClawClosedDisplay();
+            if (homeRes == MoveResult::cancelled) {
+                if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
+            } else if (homeRes == MoveResult::deviceDisconnected) {
+                showControllerLine(1, "DR4B: DEVICE ERR");
+                Controller1.rumble("---");
+            } else if (canRunDriverControl()) {
+                showControllerLine(1, "MACRO A: 0 ERR");
+                Controller1.rumble("--");
+            }
+            return;
+        }
+    }
+
+    // Step 2b: Lift DR4B smoothly & accurately to strike height (~210 deg from true 0 bottom)
     const MoveResult liftRes = moveDr4bPrecision(MACRO_PUSH_TARGET_HEIGHT_DEG,
-                                                 DR4B_PREC_MAX_UP_PCT,
-                                                 DR4B_PREC_MAX_DOWN_PCT,
+                                                 MACRO_PUSH_LIFT_UP_PCT,
+                                                 MACRO_PUSH_LIFT_DOWN_PCT,
                                                  DR4B_PREC_TOLERANCE_DEG,
                                                  DR4B_PREC_SETTLE_MS,
                                                  DR4B_PREC_TIMEOUT_MS);
@@ -420,29 +449,120 @@ void runBarPushMacro() {
         return;
     }
 
-    // Step 3: Immediately drive forward smoothly to push against the bar
-    // (DR4B stays rigidly locked in hold at target height during push)
+    // Step 3: Drive forward smoothly to strike/push against the bar while recording actual travel
+    // (DR4B stays rigidly locked in hold at ~210 deg during strike)
+    const double pushStartL = getDriveSidePositionDeg(leftAxle2, leftAxle3);
+    const double pushStartR = getDriveSidePositionDeg(rightAxle2, rightAxle3);
+
     const MoveResult pushRes = driveMacroDistance(MACRO_PUSH_DRIVE_INCHES,
                                                   MACRO_PUSH_DRIVE_SPEED_PCT,
                                                   MACRO_PUSH_ACCEL_PPS,
                                                   MACRO_PUSH_TIMEOUT_MS,
                                                   true,
                                                   MACRO_PUSH_CONTACT_HOLD_MS);
+
+    if (pushRes == MoveResult::cancelled || isMacroAbortRequested()) {
+        dr4bIsMoving = false;
+        if (closedClawNow) updateClawClosedDisplay();
+        if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
+        return;
+    }
+
+    const double pushMovedDeg =
+        ((getDriveSidePositionDeg(leftAxle2, leftAxle3) - pushStartL) +
+         (getDriveSidePositionDeg(rightAxle2, rightAxle3) - pushStartR)) / 2.0;
+    const double actualPushIn = (pushMovedDeg > 0.0) ? driveMotorDegToInches(pushMovedDeg) : 0.0;
+
+    // Step 4: Back up smoothly at moderate speed (not too fast, not slow) back to original spot
+    // (DR4B remains held up while clearing the bar so claw never snags)
+    double backupIn = actualPushIn + MACRO_PUSH_BACKUP_EXTRA_INCHES;
+    if (backupIn < MACRO_PUSH_BACKUP_MIN_INCHES) {
+        backupIn = MACRO_PUSH_BACKUP_MIN_INCHES;
+    }
+
+    const MoveResult backRes = driveMacroDistance(-backupIn,
+                                                  MACRO_PUSH_BACKUP_SPEED_PCT,
+                                                  MACRO_PUSH_BACKUP_ACCEL_PPS,
+                                                  MACRO_PUSH_BACKUP_TIMEOUT_MS,
+                                                  false,
+                                                  0);
+
+    if (backRes == MoveResult::cancelled || isMacroAbortRequested()) {
+        dr4bIsMoving = false;
+        if (closedClawNow) updateClawClosedDisplay();
+        if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
+        return;
+    }
+
+    // Step 5a: Reset DR4B smoothly all the way back down to physical bottom stop and re-zero to 0.0 deg
+    const MoveResult resetLiftRes = lowerDr4bToBottomAndZero(true);
     dr4bIsMoving = false;
+
+    if (resetLiftRes == MoveResult::cancelled || isMacroAbortRequested()) {
+        if (closedClawNow) updateClawClosedDisplay();
+        if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
+        return;
+    }
+    if (resetLiftRes == MoveResult::deviceDisconnected) {
+        if (closedClawNow) updateClawClosedDisplay();
+        showControllerLine(1, "DR4B: DEVICE ERR");
+        Controller1.rumble("---");
+        return;
+    }
+
+    // Step 5b: If wrist was rotated off home, smoothly return wrist to 0.0 deg (abortable via L1/R1)
+    if (RotationMotor.installed() && !rotationIsMoving) {
+        const double wristErr = ROTATION_HOME_TARGET_DEG - RotationMotor.position(degrees);
+        const double wristAbs = (wristErr < 0.0) ? -wristErr : wristErr;
+        if (wristAbs > TARGET_TOLERANCE_DEG) {
+            rotationIsMoving      = true;
+            currentRotationCmdPct = 0.0;
+            const double startMs  = Brain.Timer.time(msec);
+            while (!isMacroAbortRequested() && RotationMotor.installed()) {
+                const double err  = ROTATION_HOME_TARGET_DEG - RotationMotor.position(degrees);
+                const double absE = (err < 0.0) ? -err : err;
+                if (absE <= TARGET_TOLERANCE_DEG) {
+                    RotationMotor.stop(brake);
+                    rotationState.resetToFirst();
+                    break;
+                }
+                if (Brain.Timer.time(msec) - startMs >= MOVEMENT_TIMEOUT_MS) {
+                    RotationMotor.stop(brake);
+                    break;
+                }
+                const double spd = clampedControlPercent(err,
+                                                         ROTATION_KP,
+                                                         ROTATION_MIN_SPEED_PERCENT,
+                                                         ROTATION_MAX_SPEED_PERCENT);
+                RotationMotor.spin(err > 0.0 ? forward : reverse, spd, percent);
+                wait(CONTROL_LOOP_DELAY_MS, msec);
+            }
+            RotationMotor.stop(brake);
+            currentRotationCmdPct = 0.0;
+            rotationIsMoving      = false;
+        }
+    }
+
+    if (isMacroAbortRequested()) {
+        if (closedClawNow) updateClawClosedDisplay();
+        if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
+        return;
+    }
 
     if (closedClawNow) {
         updateClawClosedDisplay();
     }
 
-    if (pushRes == MoveResult::cancelled) {
-        if (canRunDriverControl()) showControllerLine(1, "MACRO: ABORTED");
-    } else if (pushRes == MoveResult::reachedTarget) {
-        Controller1.Screen.setCursor(1, 1);
-        Controller1.Screen.print("A DONE @ %5.1fd    ", getDr4bPositionDeg());
+    // Done & reset to original position — waits idle until driver presses Button A again!
+    if (resetLiftRes == MoveResult::reachedTarget &&
+        pushRes == MoveResult::reachedTarget &&
+        backRes == MoveResult::reachedTarget) {
+        showControllerLine(1, "A READY (0.0d)");
     } else if (canRunDriverControl()) {
-        showControllerLine(1, "MACRO A: TMOUT");
+        showControllerLine(1, "A RESET DONE");
     }
 }
+*/
 
 // Non-blocking Button X handler: zero-delay single-click toggle + double-click XX upgrade
 void onClawXPressed() {
@@ -498,6 +618,7 @@ void onClawXPressed() {
     pendingMacroAction = MacroAction::clawToggle;
 }
 
+/* Commented out (Macro A disabled — Button A double-tap now reverses drivetrain)
 // Non-blocking Button A handler: queues Macro 2 (Precision Bar-Push)
 void onPushMacroAPressed() {
     if (!canRunDriverControl() || isMacroAbortRequested()) return;
@@ -507,6 +628,7 @@ void onPushMacroAPressed() {
     macroIsRunning     = true;
     pendingMacroAction = MacroAction::barPush;
 }
+*/
 
 // Single persistent VEXos worker task: executes claw toggles and macros sequentially
 // with zero callback blocking and zero risk of overlapping tasks.
@@ -532,11 +654,14 @@ int macroWorkerTask() {
             macroIsRunning = true;
             runXXPostCloseSequence();
             macroIsRunning = false;
-        } else if (action == MacroAction::barPush) {
+        }
+        /* Commented out (Macro A disabled)
+        else if (action == MacroAction::barPush) {
             macroIsRunning = true;
             runBarPushMacro();
             macroIsRunning = false;
         }
+        */
 
         wait(CONTROL_LOOP_DELAY_MS, msec);
     }

@@ -221,8 +221,8 @@ void showBrainTelemetry() {
     const double clawDeg = getClawPositionDeg();
     const double turnDeg = RotationMotor.position(degrees);
     const double dr4bAvg = getDr4bPositionDeg();
-    const double dr4bL   = Dr4bLeftMotor.position(degrees);
-    const double dr4bR   = Dr4bRightMotor.position(degrees);
+    const double dr4bL   = getDr4bLeftDeg();
+    const double dr4bR   = getDr4bRightDeg();
 
     const ThermalSnapshot thermal = scanAllMotorTemps();
     updateThermalAlerts(thermal);
@@ -241,8 +241,8 @@ void showBrainTelemetry() {
                          clawDeg, clawLabel);
     Brain.Screen.printAt(18, 130, true, "WRIST: %6.1f deg       ",
                          turnDeg);
-    Brain.Screen.printAt(18, 158, true, "DR4B : %6.1f deg [MAN] ",
-                         dr4bAvg);
+    Brain.Screen.printAt(18, 158, true, "DR4B : %6.1f deg [%s] ",
+                         dr4bAvg, dr4bBottomConfirmed ? "OK " : "EST");
     Brain.Screen.printAt(18, 186, true, "L / R: %5.0f / %5.0f deg",
                          dr4bL, dr4bR);
 
@@ -283,6 +283,7 @@ void showBrainTelemetry() {
 
     Brain.Screen.setFillColor("#102C64");
     Brain.Screen.setPenColor("#FFFFFF");
-    Brain.Screen.printAt(275, 214, true, "S:%3d%% CAP:%3.0f%%  ",
-                         driveSpeedPercent, getAntiTipDriveMultiplier(dr4bAvg) * 100.0);
+    Brain.Screen.printAt(275, 214, true, "S:%3d%% C:%3.0f%% %s ",
+                         driveSpeedPercent, getAntiTipDriveMultiplier(dr4bAvg) * 100.0,
+                         driveReversed ? "REV" : "FWD");
 }

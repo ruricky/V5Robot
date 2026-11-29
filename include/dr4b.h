@@ -5,15 +5,23 @@
 
 extern volatile bool dr4bIsMoving;
 extern bool          dr4bHomed;
+extern bool          dr4bBottomConfirmed;
+extern bool          dr4bInitializedInSession;
 extern bool          dr4bIsHolding;
 extern double        currentDr4bCmdPct;
 
-bool   dr4bDevicesInstalled();
-double getDr4bPositionDeg();
-void   stopDr4b(vex::brakeType mode);
-void   spinDr4bSynced(vex::directionType dir, double speedPercent);
-void   updateDr4bSmoothOutput(double targetSignedPct, double dtSec);
-void   homeDr4bAtStartup();
+bool       dr4bDevicesInstalled();
+double     getDr4bLeftDeg();
+double     getDr4bRightDeg();
+double     getDr4bPositionDeg();
+void       setDr4bPositionDeg(double posDeg);
+void       zeroDr4bHere();
+void       enforceDr4bBottomFloor();
+void       stopDr4b(vex::brakeType mode);
+void       spinDr4bSynced(vex::directionType dir, double speedPercent);
+void       updateDr4bSmoothOutput(double targetSignedPct, double dtSec);
+void       homeDr4bAtStartup();
+MoveResult lowerDr4bToBottomAndZero(bool isMacro = true);
 
 // Step-driven DR4B position controller with upward gravity feedforward,
 // breakaway speed floor, filtered D-term, and takeoff-only accel ramp.

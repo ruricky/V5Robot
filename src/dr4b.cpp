@@ -5,17 +5,55 @@
 
 using namespace vex;
 
-volatile bool dr4bIsMoving      = false;
-bool          dr4bHomed         = false;
-bool          dr4bIsHolding     = false; // True once hold is latched so stop(hold) is NOT re-called every 20 ms
-double        currentDr4bCmdPct = 0.0;   // Signed smoothed DR4B speed (+ = up, - = down)
+volatile bool dr4bIsMoving             = false;
+bool          dr4bHomed                = false;
+bool          dr4bBottomConfirmed      = false;
+bool          dr4bInitializedInSession = false;
+bool          dr4bIsHolding            = false; // True once hold is latched so stop(hold) is NOT re-called every 20 ms
+double        currentDr4bCmdPct        = 0.0;   // Signed smoothed DR4B speed (+ = up, - = down)
+
+// Software zero offsets: instant, zero-bus-latency zeroing that can never be dropped by V5 Smart Port init
+static double dr4bLeftZeroDeg  = 0.0;
+static double dr4bRightZeroDeg = 0.0;
 
 bool dr4bDevicesInstalled() {
     return Dr4bLeftMotor.installed() && Dr4bRightMotor.installed();
 }
 
+double getDr4bLeftDeg() {
+    return Dr4bLeftMotor.position(degrees) - dr4bLeftZeroDeg;
+}
+
+double getDr4bRightDeg() {
+    return Dr4bRightMotor.position(degrees) - dr4bRightZeroDeg;
+}
+
 double getDr4bPositionDeg() {
-    return (Dr4bLeftMotor.position(degrees) + Dr4bRightMotor.position(degrees)) / 2.0;
+    return (getDr4bLeftDeg() + getDr4bRightDeg()) / 2.0;
+}
+
+void setDr4bPositionDeg(double posDeg) {
+    dr4bLeftZeroDeg  = Dr4bLeftMotor.position(degrees)  - posDeg;
+    dr4bRightZeroDeg = Dr4bRightMotor.position(degrees) - posDeg;
+}
+
+void zeroDr4bHere() {
+    setDr4bPositionDeg(0.0);
+}
+
+// The physical DR4B cannot legitimately travel below its bottom stop bar (0.0 deg).
+// If both encoders drop below 0.0 (e.g. rubber bands held the lift slightly up at boot
+// and it is now being lowered to the physical stop), shift both zero offsets equally so
+// the position stays >= 0.0 while preserving Left-Right sync error.
+void enforceDr4bBottomFloor() {
+    if (!dr4bDevicesInstalled()) return;
+    const double leftDeg  = getDr4bLeftDeg();
+    const double rightDeg = getDr4bRightDeg();
+    if (leftDeg < 0.0 && rightDeg < 0.0) {
+        const double shift = (leftDeg > rightDeg) ? leftDeg : rightDeg; // negative, closer to 0
+        dr4bLeftZeroDeg  += shift;
+        dr4bRightZeroDeg += shift;
+    }
 }
 
 void stopDr4b(brakeType mode) {
@@ -27,7 +65,7 @@ void stopDr4b(brakeType mode) {
 void spinDr4bSynced(directionType dir, double speedPercent) {
     dr4bIsHolding = false;
 
-    const double diff       = Dr4bLeftMotor.position(degrees) - Dr4bRightMotor.position(degrees);
+    const double diff       = getDr4bLeftDeg() - getDr4bRightDeg();
     const double sign       = (dir == forward) ? 1.0 : -1.0;
     const double maxTrim    = clampPercent(speedPercent * 0.30, 0.0, 15.0);
     const double syncOffset = clampPercent(sign * diff * DR4B_SYNC_KP, -maxTrim, maxTrim);
@@ -73,8 +111,7 @@ void homeDr4bAtStartup() {
     }
 
     if (!DR4B_AUTO_HOME_AT_STARTUP) {
-        Dr4bLeftMotor.setPosition(0.0, degrees);
-        Dr4bRightMotor.setPosition(0.0, degrees);
+        zeroDr4bHere();
         dr4bHomed         = true;
         currentDr4bCmdPct = 0.0;
         stopDr4b(DR4B_STOP_MODE);
@@ -88,8 +125,7 @@ void homeDr4bAtStartup() {
     showControllerLine(1, "DR4B: HOMING...");
 
     // Zero encoders at level rest before lowering so synced homing keeps both sides dead-level
-    Dr4bLeftMotor.setPosition(0.0, degrees);
-    Dr4bRightMotor.setPosition(0.0, degrees);
+    zeroDr4bHere();
 
     Dr4bLeftMotor.setMaxTorque(DR4B_HOMING_TORQUE_PERCENT, percent);
     Dr4bRightMotor.setMaxTorque(DR4B_HOMING_TORQUE_PERCENT, percent);
@@ -158,10 +194,10 @@ void homeDr4bAtStartup() {
         // the lift up off the stop bar, then zero both encoders right on the stop bar and latch hold.
         stopDr4b(brake);
         wait(50, msec);
-        Dr4bLeftMotor.setPosition(0.0, degrees);
-        Dr4bRightMotor.setPosition(0.0, degrees);
-        dr4bHomed         = true;
-        currentDr4bCmdPct = 0.0;
+        zeroDr4bHere();
+        dr4bHomed           = true;
+        dr4bBottomConfirmed = reachedStopBar;
+        currentDr4bCmdPct   = 0.0;
         showControllerLine(1, reachedStopBar ? "DR4B: 0 (ZEROED)" : "DR4B: HOME TMOUT");
     }
 
@@ -170,6 +206,118 @@ void homeDr4bAtStartup() {
     stopDr4b(DR4B_STOP_MODE);
 
     dr4bIsMoving = false;
+}
+
+// Smoothly lowers the DR4B evenly to the physical bottom stop bar, confirms both motors
+// have physically seated (using RAW encoder deltas), re-zeros both software offsets to 0.0 deg,
+// and latches hold. Fast (~0.35s) if already resting on the bottom stop.
+MoveResult lowerDr4bToBottomAndZero(bool isMacro) {
+    if (!canRunDriverControl()) {
+        return MoveResult::cancelled;
+    }
+    if (!dr4bDevicesInstalled()) {
+        stopDr4b(FAULT_STOP_MODE);
+        return MoveResult::deviceDisconnected;
+    }
+
+    dr4bIsHolding     = false;
+    currentDr4bCmdPct = 0.0;
+
+    Dr4bLeftMotor.setMaxTorque(DR4B_HOMING_TORQUE_PERCENT, percent);
+    Dr4bRightMotor.setMaxTorque(DR4B_HOMING_TORQUE_PERCENT, percent);
+
+    const double startTimeMs = Brain.Timer.time(msec);
+    double lastLeftRaw       = Dr4bLeftMotor.position(degrees);
+    double lastRightRaw      = Dr4bRightMotor.position(degrees);
+    double lastPosCheckMs    = startTimeMs;
+    double cmdSpeed          = 0.0;
+    const double dtSec       = CONTROL_LOOP_DELAY_MS / 1000.0;
+    const double accelStep   = DR4B_ACCEL_RATE_PCT_PER_SEC * dtSec;
+
+    MoveResult res = MoveResult::timedOut;
+
+    while (true) {
+        if (!canRunDriverControl() ||
+            (isMacro && (DR4B_UP_BUTTON.pressing() || DR4B_DOWN_BUTTON.pressing()))) {
+            res = MoveResult::cancelled;
+            break;
+        }
+
+        if (!dr4bDevicesInstalled()) {
+            stopDr4b(FAULT_STOP_MODE);
+            res = MoveResult::deviceDisconnected;
+            break;
+        }
+
+        enforceDr4bBottomFloor();
+        const double curPosDeg = getDr4bPositionDeg();
+
+        // Smooth controlled descent: brisk while high, gentle cushion near bottom stop
+        double targetSpeed = DR4B_RESET_DOWN_SPEED_PCT;
+        if (curPosDeg < DR4B_SOFT_LIMIT_ZONE_DEG) {
+            const double ratio = clampPercent(curPosDeg / DR4B_SOFT_LIMIT_ZONE_DEG, 0.0, 1.0);
+            targetSpeed = DR4B_HOMING_BOTTOM_SPEED_PCT +
+                          ratio * (DR4B_RESET_DOWN_SPEED_PCT - DR4B_HOMING_BOTTOM_SPEED_PCT);
+        }
+
+        cmdSpeed = slewToward(cmdSpeed, targetSpeed, accelStep);
+        spinDr4bSynced(reverse, cmdSpeed);
+
+        const double nowMs       = Brain.Timer.time(msec);
+        const double curLeftRaw  = Dr4bLeftMotor.position(degrees);
+        const double curRightRaw = Dr4bRightMotor.position(degrees);
+
+        if (nowMs - startTimeMs < DR4B_BOTTOM_STALL_GRACE_MS) {
+            lastLeftRaw    = curLeftRaw;
+            lastRightRaw   = curRightRaw;
+            lastPosCheckMs = nowMs;
+        } else if (nowMs - lastPosCheckMs >= DR4B_BOTTOM_STALL_TIME_MS) {
+            const double movedL = curLeftRaw  - lastLeftRaw;
+            const double movedR = curRightRaw - lastRightRaw;
+            const double absL   = (movedL < 0.0) ? -movedL : movedL;
+            const double absR   = (movedR < 0.0) ? -movedR : movedR;
+
+            if (absL < DR4B_HOMING_STALL_DEG && absR < DR4B_HOMING_STALL_DEG) {
+                res = MoveResult::reachedTarget;
+                break;
+            }
+
+            lastLeftRaw    = curLeftRaw;
+            lastRightRaw   = curRightRaw;
+            lastPosCheckMs = nowMs;
+        }
+
+        if (nowMs - startTimeMs >= DR4B_RESET_TIMEOUT_MS) {
+            res = MoveResult::timedOut;
+            break;
+        }
+
+        wait(CONTROL_LOOP_DELAY_MS, msec);
+    }
+
+    Dr4bLeftMotor.setMaxTorque(MOTOR_MAX_TORQUE_PERCENT, percent);
+    Dr4bRightMotor.setMaxTorque(MOTOR_MAX_TORQUE_PERCENT, percent);
+
+    if (res == MoveResult::reachedTarget) {
+        // Brief brake so gear windup settles without rubber bands lifting off the stop bar
+        stopDr4b(brake);
+        wait(40, msec);
+        zeroDr4bHere();
+        dr4bBottomConfirmed = true;
+        dr4bHomed           = true;
+        currentDr4bCmdPct   = 0.0;
+        stopDr4b(DR4B_STOP_MODE);
+    } else if (res == MoveResult::cancelled) {
+        currentDr4bCmdPct = 0.0;
+        if (!canRunDriverControl()) {
+            stopDr4b(FAULT_STOP_MODE);
+        }
+    } else {
+        currentDr4bCmdPct = 0.0;
+        stopDr4b(DR4B_STOP_MODE);
+    }
+
+    return res;
 }
 
 void Dr4bMoveController::init(double target,
@@ -190,9 +338,10 @@ void Dr4bMoveController::init(double target,
     autonMode         = isAuton;
 
     startTimeMs       = Brain.Timer.time(msec);
-    prevPos           = getDr4bPositionDeg();
+    const double rawAvg = (Dr4bLeftMotor.position(degrees) + Dr4bRightMotor.position(degrees)) / 2.0;
+    prevPos           = rawAvg;
     filteredVelDegSec = 0.0;
-    lastStallPos      = prevPos;
+    lastStallPos      = rawAvg;
     lastStallCheckMs  = startTimeMs;
     integralTerm      = 0.0;
     cmdMagPct         = 0.0;
@@ -232,13 +381,16 @@ bool Dr4bMoveController::step(double dtSec) {
         return true;
     }
 
+    enforceDr4bBottomFloor();
+
     const double nowMs      = Brain.Timer.time(msec);
+    const double rawAvg     = (Dr4bLeftMotor.position(degrees) + Dr4bRightMotor.position(degrees)) / 2.0;
     const double currentPos = getDr4bPositionDeg();
     const double error      = targetDeg - currentPos;
     const double absError   = (error < 0.0) ? -error : error;
 
-    // Low-pass filtered velocity avoids V5 encoder step noise
-    const double rawVel = (currentPos - prevPos) / dtSec;
+    // Low-pass filtered velocity on RAW average avoids zero-shift spikes & encoder step noise
+    const double rawVel = (rawAvg - prevPos) / dtSec;
     filteredVelDegSec   = 0.65 * filteredVelDegSec + 0.35 * rawVel;
     const double absVel = (filteredVelDegSec < 0.0) ? -filteredVelDegSec : filteredVelDegSec;
 
@@ -251,7 +403,7 @@ bool Dr4bMoveController::step(double dtSec) {
         return true;
     }
 
-    // Bidirectional precision target completion (Macro A)
+    // Bidirectional precision target completion (Macro A & Autonomous)
     if (!stopAtOrAbove && absError <= toleranceDeg) {
         currentDr4bCmdPct = 0.0;
         cmdMagPct         = 0.0;
@@ -264,24 +416,26 @@ bool Dr4bMoveController::step(double dtSec) {
             done   = true;
             return true;
         }
-        prevPos = currentPos;
+        prevPos = rawAvg;
         return false;
     }
     settledMs = 0;
 
-    // Stall guard (only after spin-up grace and when meaningfully away from target)
+    // Stall guard using RAW encoder delta (immune to floor zero-shifting)
     if (nowMs - startTimeMs < DR4B_PREC_STALL_GRACE_MS) {
-        lastStallPos     = currentPos;
+        lastStallPos     = rawAvg;
         lastStallCheckMs = nowMs;
     } else if (nowMs - lastStallCheckMs >= DR4B_PREC_STALL_TIME_MS) {
-        const double moved    = currentPos - lastStallPos;
+        const double moved    = rawAvg - lastStallPos;
         const double movedAbs = (moved < 0.0) ? -moved : moved;
 
-        if (((absError > toleranceDeg * 2.0) || (targetDeg <= 0.1 && currentPos <= 20.0)) &&
+        if (((absError > toleranceDeg * 2.0) || (targetDeg <= 0.1 && currentPos <= 35.0)) &&
             movedAbs < STALL_POSITION_THRESHOLD_DEG) {
             currentDr4bCmdPct = 0.0;
             stopDr4b(DR4B_STOP_MODE);
-            if (targetDeg <= 0.1 && currentPos <= 20.0) {
+            if (targetDeg <= 0.1 && currentPos <= 35.0) {
+                zeroDr4bHere();
+                dr4bBottomConfirmed = true;
                 result = MoveResult::reachedTarget;
             } else {
                 result = MoveResult::timedOut;
@@ -290,7 +444,7 @@ bool Dr4bMoveController::step(double dtSec) {
             return true;
         }
 
-        lastStallPos     = currentPos;
+        lastStallPos     = rawAvg;
         lastStallCheckMs = nowMs;
     }
 
@@ -310,10 +464,10 @@ bool Dr4bMoveController::step(double dtSec) {
     }
     prevErrorSign = errorSign;
 
-    // Crisp PID + upward gravity feedforward (eliminates struggling under cone/arm load)
+    // Smooth PID + upward gravity feedforward + velocity damping (lands crisply without overshoot)
     const double ffTerm = goingUp ? DR4B_PREC_UP_FF_PCT : 0.0;
     const double pTerm  = error * DR4B_PREC_KP;
-    if (absError <= DR4B_PREC_INTEGRAL_ZONE && absVel < 35.0) {
+    if (absError <= DR4B_PREC_INTEGRAL_ZONE && absVel < 40.0) {
         integralTerm = clampPercent(integralTerm + error * DR4B_PREC_KI * dtSec,
                                     -DR4B_PREC_INTEGRAL_MAX_PCT,
                                     DR4B_PREC_INTEGRAL_MAX_PCT);
@@ -324,7 +478,7 @@ bool Dr4bMoveController::step(double dtSec) {
 
     double desiredSigned = pTerm + ffTerm + integralTerm + dTerm;
 
-    // Strong minimum drive floor outside tolerance prevents low-RPM stutter/struggle
+    // Gentle minimum drive floor outside tolerance prevents stall without causing overshoot
     if (goingUp) {
         if (desiredSigned < DR4B_PREC_MIN_UP_PCT) {
             desiredSigned = DR4B_PREC_MIN_UP_PCT;
@@ -357,7 +511,7 @@ bool Dr4bMoveController::step(double dtSec) {
     currentDr4bCmdPct = goingUp ? cmdMagPct : -cmdMagPct;
     spinDr4bSynced(goingUp ? forward : reverse, cmdMagPct);
 
-    prevPos = currentPos;
+    prevPos = rawAvg;
     return false;
 }
 

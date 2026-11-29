@@ -13,6 +13,9 @@ const int DEADBAND = 5;
 const int DRIVE_FAST_SPEED_LEVEL = 7; // 70%
 const int DRIVE_SLOW_SPEED_LEVEL = 4; // 40%
 
+// Double-tap Button A within this window (ms) to flip drivetrain forward/reverse direction
+const int DRIVE_REVERSE_DOUBLE_CLICK_MS = 1000;
+
 // ---- Anti-tip height-aware drivetrain settings ----
 // Automatically caps max drive speed and softens acceleration/braking as the DR4B rises
 // so a lighter chassis won't pitch or tip over while driving with the lift raised.
@@ -125,14 +128,19 @@ const bool DR4B_RIGHT_MOTOR_REVERSED = true;
 // ---- Manual DR4B upper soft limit ----
 const double DR4B_MAX_LIMIT_DEG = 650.0; // Soft upper ceiling for manual R1
 
-// ---- Startup auto-homing settings ----
-const bool   DR4B_AUTO_HOME_AT_STARTUP  = false; // Disabled so match/driver starts immediately with zero delay
-const double DR4B_HOMING_SPEED_PERCENT  = 30.0;  // Smooth downward speed to reach bottom stop bar
-const int    DR4B_HOMING_TORQUE_PERCENT = 75;    // Strong enough to overcome fresh rubber bands evenly
-const int    DR4B_HOMING_GRACE_MS       = 350;   // Spin-up grace period before checking for stop bar
-const int    DR4B_HOMING_STALL_TIME_MS  = 250;   // Both motors must stay stopped this long to confirm stop bar
-const double DR4B_HOMING_STALL_DEG      = 1.5;   // Max deg movement considered stopped against stop bar
-const int    DR4B_HOMING_TIMEOUT_MS     = 8000;  // Plenty of time even when starting from full height
+// ---- Startup auto-homing & bottom-stop zeroing settings ----
+const bool   DR4B_AUTO_HOME_AT_STARTUP    = false; // Disabled so match/driver starts immediately with zero delay
+const double DR4B_HOMING_SPEED_PERCENT    = 30.0;  // Smooth downward speed to reach bottom stop bar
+const double DR4B_HOMING_BOTTOM_SPEED_PCT = 26.0;  // Gentle cushion speed near physical bottom stop
+const double DR4B_RESET_DOWN_SPEED_PCT    = 38.0;  // Controlled descent speed when resetting DR4B to bottom
+const int    DR4B_HOMING_TORQUE_PERCENT   = 75;    // Strong enough to overcome fresh rubber bands evenly
+const int    DR4B_HOMING_GRACE_MS         = 350;   // Spin-up grace period before checking for stop bar (startup)
+const int    DR4B_HOMING_STALL_TIME_MS    = 250;   // Both motors must stay stopped this long to confirm stop bar
+const int    DR4B_BOTTOM_STALL_GRACE_MS   = 160;   // Fast spin-up grace for Macro A / manual bottom-stop detect
+const int    DR4B_BOTTOM_STALL_TIME_MS    = 160;   // Fast bottom-stop stall confirmation window (ms)
+const double DR4B_HOMING_STALL_DEG        = 1.5;   // Max raw deg movement considered stopped against stop bar
+const int    DR4B_HOMING_TIMEOUT_MS       = 8000;  // Plenty of time even when starting from full height
+const int    DR4B_RESET_TIMEOUT_MS        = 3000;  // Safety timeout for Macro A reset descent to bottom
 
 // ---- DR4B tuning (strong, smooth anti-jolt motion) ----
 const double         DR4B_SYNC_KP                   = 0.20;
@@ -166,11 +174,12 @@ const double MACRO_XX_BACKUP_SPEED_PCT   = 45.0;  // Crisp reverse drive speed (
 const double MACRO_XX_BACKUP_ACCEL_PPS   = 360.0; // Brisk, smooth reverse ramp (% per sec)
 const int    MACRO_XX_BACKUP_TIMEOUT_MS  = 1200;  // Safety timeout if blocked behind robot
 
-// ---- Macro 2: Button A (Close Claw -> Exact DR4B Height -> Forward Bar-Push) ----
-// Tip for height tuning: jog DR4B with R1/L1 right to the height you want, read
-// "DR4B : xxx.x deg" off the Brain screen, and type that exact number below!
-const double MACRO_PUSH_TARGET_HEIGHT_DEG = 250.0; // Exact absolute DR4B target height (+10 deg above original 240)
-const double MACRO_PUSH_DRIVE_SPEED_PCT   = 62.0;  // Smooth forward push speed (%)
+/* ---- Macro 2: Button A (COMMENTED OUT — Button A double-tap now reverses drivetrain) ----
+// Bottom physical stop = 0.0 deg (auto-calibrated). Tune height/speeds cleanly below:
+const double MACRO_PUSH_TARGET_HEIGHT_DEG = 235.0; // Target DR4B strike height from true 0 deg bottom (+25 deg / ~2-3 cm higher than 210)
+const double MACRO_PUSH_LIFT_UP_PCT       = 58.0;  // Controlled, crisp upward lift speed (zero overshoot)
+const double MACRO_PUSH_LIFT_DOWN_PCT     = 35.0;  // Controlled downward speed if starting above target
+const double MACRO_PUSH_DRIVE_SPEED_PCT   = 62.0;  // Smooth forward strike/push speed (%)
 const double MACRO_PUSH_DRIVE_INCHES      = 18.0;  // Max forward travel distance (inches)
 const double MACRO_PUSH_ACCEL_PPS         = 300.0; // Smooth ramp so raised DR4B won't tip
 const int    MACRO_PUSH_CONTACT_HOLD_MS   = 250;   // Extra ms to push after contacting the bar
@@ -179,20 +188,28 @@ const double MACRO_PUSH_STALL_DEG         = 2.0;   // Wheel deg movement thresho
 const int    MACRO_PUSH_STALL_WINDOW_MS   = 100;   // Contact confirmation window (ms)
 const int    MACRO_PUSH_TIMEOUT_MS        = 2500;  // Hard safety timeout for forward push
 
-// ---- Precision DR4B PID Tuning (Strong, Fast, Zero-Struggle Positioning) ----
-const double DR4B_PREC_KP                 = 1.50;  // Crisp proportional gain (strong even on small hops)
-const double DR4B_PREC_KI                 = 0.40;  // Light integral trims residual gravity/load sag
-const double DR4B_PREC_KD                 = 0.025; // Filtered derivative damping prevents overshoot
-const double DR4B_PREC_UP_FF_PCT          = 16.0;  // Upward gravity + friction feedforward (%)
-const double DR4B_PREC_INTEGRAL_ZONE      = 15.0;  // Only integrate near target when moving slowly
+// Post-strike backup back to original position ("not really fast, not slow")
+const double MACRO_PUSH_BACKUP_SPEED_PCT    = 42.0;  // Moderate reverse speed (not too fast, not slow)
+const double MACRO_PUSH_BACKUP_ACCEL_PPS    = 240.0; // Smooth reverse ramp while DR4B is raised (anti-tip)
+const double MACRO_PUSH_BACKUP_MIN_INCHES   = 4.0;   // Min clearance backup if robot started right on the bar
+const double MACRO_PUSH_BACKUP_EXTRA_INCHES = 0.0;   // Optional extra inches added to measured forward travel
+const int    MACRO_PUSH_BACKUP_TIMEOUT_MS   = 2500;  // Hard safety timeout for reverse return
+*/
+
+// ---- Precision DR4B PID Tuning (Smooth, Zero-Overshoot, Zero-Hunting) ----
+const double DR4B_PREC_KP                 = 0.65;  // Smooth proportional decel starting well before target
+const double DR4B_PREC_KI                 = 0.25;  // Light integral trims residual gravity/load sag
+const double DR4B_PREC_KD                 = 0.055; // Strong derivative damping prevents overshoot/bounce
+const double DR4B_PREC_UP_FF_PCT          = 10.0;  // Upward gravity + friction feedforward (%)
+const double DR4B_PREC_INTEGRAL_ZONE      = 25.0;  // Only integrate near target when moving slowly
 const double DR4B_PREC_INTEGRAL_MAX_PCT   = 10.0;  // Anti-windup cap (%)
-const double DR4B_PREC_MIN_UP_PCT         = 24.0;  // Minimum upward floor so motors never stutter/struggle
-const double DR4B_PREC_MIN_DOWN_PCT       = 14.0;  // Controlled minimum downward speed (%)
-const double DR4B_PREC_MAX_UP_PCT         = 75.0;  // Strong upward speed during precision lift (%)
+const double DR4B_PREC_MIN_UP_PCT         = 16.0;  // Gentle upward floor so lift lands cleanly without overshooting
+const double DR4B_PREC_MIN_DOWN_PCT       = 12.0;  // Controlled minimum downward speed (%)
+const double DR4B_PREC_MAX_UP_PCT         = 75.0;  // Max upward speed during precision lift (%)
 const double DR4B_PREC_MAX_DOWN_PCT       = 42.0;  // Controlled downward speed during precision move (%)
-const double DR4B_MACRO_ACCEL_PCT_PER_SEC = 380.0; // Smooth acceleration ramp on takeoff (no decel lag)
-const double DR4B_PREC_TOLERANCE_DEG      = 3.0;   // Accurate landing band (~1-2mm) without hunting
-const int    DR4B_PREC_SETTLE_MS          = 40;    // Quick hold confirmation inside band
+const double DR4B_MACRO_ACCEL_PCT_PER_SEC = 340.0; // Smooth acceleration ramp on takeoff
+const double DR4B_PREC_TOLERANCE_DEG      = 6.0;   // Reliable landing band (~1 deg arm angle, zero hunting)
+const int    DR4B_PREC_SETTLE_MS          = 30;    // Quick hold confirmation inside band
 const int    DR4B_PREC_STALL_GRACE_MS     = 250;   // Spin-up grace before stall protection
 const int    DR4B_PREC_STALL_TIME_MS      = 350;   // Stall confirmation window (ms)
 const int    DR4B_PREC_TIMEOUT_MS         = 2500;  // Hard safety timeout

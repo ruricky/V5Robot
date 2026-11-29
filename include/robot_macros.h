@@ -6,8 +6,8 @@
 enum class MacroAction {
     none,
     clawToggle,
-    xxLiftAndBackOnly,
-    barPush
+    xxLiftAndBackOnly
+    // barPush // Commented out (Macro A disabled)
 };
 
 extern volatile bool        autonActive;
@@ -58,17 +58,19 @@ struct DriveMoveController {
     bool step(double dtSec);
 };
 
+/* Commented out (only used by Macro A)
 MoveResult driveMacroDistance(double distanceInches,
                               double speedPct,
                               double accelPctPerSec,
                               int    timeoutMs,
                               bool   enableContactHold,
                               int    contactHoldMs);
+*/
 
 void runXXPostCloseSequence();
 void runClawToggleOrXX();
-void runBarPushMacro();
+// void runBarPushMacro(); // Commented out (Macro A disabled)
 
 void onClawXPressed();
-void onPushMacroAPressed();
+// void onPushMacroAPressed(); // Commented out (Macro A disabled)
 int  macroWorkerTask();
