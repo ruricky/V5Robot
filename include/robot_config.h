@@ -36,7 +36,8 @@ extern const vex::controller::button &ROTATION_RIGHT_BUTTON;
 extern const vex::controller::button &DR4B_UP_BUTTON;
 extern const vex::controller::button &DR4B_DOWN_BUTTON;
 
-extern const vex::controller::button &MACRO_PUSH_BUTTON;
+extern const vex::controller::button &DRIVE_REVERSE_BUTTON;
+// extern const vex::controller::button &MACRO_PUSH_BUTTON; // Commented out (Macro A disabled)
 
 extern bool devicesReadyOnBoot;
 

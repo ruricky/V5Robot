@@ -2,10 +2,11 @@
 
 #include "vex.h"
 
-extern int    speedLevel;
-extern int    driveSpeedPercent;
-extern double currentLeftDrivePct;
-extern double currentRightDrivePct;
+extern int           speedLevel;
+extern int           driveSpeedPercent;
+extern double        currentLeftDrivePct;
+extern double        currentRightDrivePct;
+extern volatile bool driveReversed;
 
 double getAntiTipHeightRatio(double liftDeg);
 double getAntiTipDriveMultiplier(double liftDeg);
@@ -16,6 +17,7 @@ void   configureDriveMotor(vex::motor &m);
 void   driveSide(vex::motor &motorA, vex::motor &motorB, double speed);
 double getDriveSidePositionDeg(vex::motor &m1, vex::motor &m2);
 double driveInchesToMotorDeg(double inches);
+double driveMotorDegToInches(double motorDeg);
 void   stopAllDriveMotors(vex::brakeType mode);
 void   restoreDriveCoastMode();
 
@@ -24,3 +26,5 @@ void increaseSpeed();
 void decreaseSpeed();
 void setDriveSpeedFast();
 void setDriveSpeedSlow();
+void resetDriveDirection();
+void onDriveReverseAPressed();

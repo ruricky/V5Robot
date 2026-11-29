@@ -49,9 +49,10 @@ void autonBegin(bool startsPreloaded, double startDr4bDeg) {
     resetMacroState();
 
     // Trust starting DR4B position so Driver Control will NOT re-home or wipe height after auton
-    Dr4bLeftMotor.setPosition(startDr4bDeg, degrees);
-    Dr4bRightMotor.setPosition(startDr4bDeg, degrees);
-    dr4bHomed = true;
+    setDr4bPositionDeg(startDr4bDeg);
+    dr4bHomed                = true;
+    dr4bInitializedInSession = true;
+    dr4bBottomConfirmed      = (startDr4bDeg <= 1.0);
     stopDr4b(DR4B_STOP_MODE);
 
     // Use brake mode on drivetrain during autonomous for crisp stops

@@ -13,7 +13,7 @@
 /*      R1 / L1 (hold) : Manual DR4B Lift Up / Down (also ABORTS any macro!)  */
 /*      X              : Toggle Adaptive Claw Open / Grip                     */
 /*      X (double-tap) : Macro 1 - Close Claw -> Instant Lift + Back Up       */
-/*      A              : Macro 2 - Close Claw -> Exact DR4B Height -> Push    */
+/*      A (double-tap) : Reverse Drivetrain Direction (within 1.0s)           */
 /*      Y / B          : Wrist Toggle (0 <-> 180 deg) / Wrist Home (0 deg)    */
 /*      Left / Right   : Smooth Manual Wrist Rotation                         */
 /*----------------------------------------------------------------------------*/
@@ -53,6 +53,9 @@ void pre_auton(void) {
     Dr4bLeftMotor.setMaxTorque(MOTOR_MAX_TORQUE_PERCENT, percent);
     Dr4bRightMotor.setMaxTorque(MOTOR_MAX_TORQUE_PERCENT, percent);
 
+    // Brief settle so Smart Port motors finish booting before checking/zeroing encoders
+    wait(150, msec);
+
     // 3. Verify connected devices and zero encoders (no motor motion while disabled)
     if (!allDevicesInstalled()) {
         devicesReadyOnBoot = false;
@@ -68,9 +71,13 @@ void pre_auton(void) {
                                   ROTATION_TURNED_TARGET_DEG,
                                   ROTATION_STARTS_HOME),
             degrees);
-        // DR4B starts lowered all the way down against the bottom stop bar (0.0 deg)
+        // DR4B starts lowered down: zero hardware + software offsets after brief bus settle
         Dr4bLeftMotor.setPosition(0.0, degrees);
         Dr4bRightMotor.setPosition(0.0, degrees);
+        wait(20, msec);
+        zeroDr4bHere();
+        dr4bBottomConfirmed      = false;
+        dr4bInitializedInSession = false;
         if (!DR4B_AUTO_HOME_AT_STARTUP) {
             dr4bHomed = true;
         }
@@ -129,6 +136,7 @@ void usercontrol(void) {
     currentRightDrivePct  = 0.0;
     currentRotationCmdPct = 0.0;
     currentDr4bCmdPct     = 0.0;
+    resetDriveDirection();
     resetClawGripState();
     resetMacroState();
     restoreDriveCoastMode();
@@ -147,7 +155,16 @@ void usercontrol(void) {
     lastCtrlAlertTempInt  = -1;
 
     // Brief settle so Smart Port motors and encoders are fully initialized on boot
-    wait(50, msec);
+    wait(60, msec);
+
+    // On fresh Driver Control start (when Autonomous didn't run first), guarantee clean 0.0 deg
+    // software zero so Smart Port boot timing can never leave the DR4B at a random offset.
+    if (!dr4bInitializedInSession && dr4bDevicesInstalled()) {
+        zeroDr4bHere();
+        dr4bBottomConfirmed      = false;
+        dr4bInitializedInSession = true;
+        stopDr4b(DR4B_STOP_MODE);
+    }
 
     Controller1.Screen.clearScreen();
 
@@ -170,8 +187,17 @@ void usercontrol(void) {
 
     const double loopDtSec = 0.02; // 20 ms loop tick
 
+    // Manual L1 bottom-stop auto-zero state (prevents encoders going negative or grinding stop bar)
+    double manualDownStartMs       = 0.0;
+    double manualDownCheckMs       = 0.0;
+    double manualDownLastLeftRaw   = 0.0;
+    double manualDownLastRightRaw  = 0.0;
+    bool   manualDownWasPressed    = false;
+    bool   manualDownBottomLatched = false;
+
     // Master Driver Control Loop
     while (true) {
+        enforceDr4bBottomFloor();
         const double dr4bPosDeg = getDr4bPositionDeg();
 
         // --- Anti-Tip Height-Aware Drivetrain Logic ---
@@ -181,8 +207,13 @@ void usercontrol(void) {
             const double antiTipSpeedMult = getAntiTipDriveMultiplier(dr4bPosDeg);
             const double effectiveScale   = userScaleFactor * antiTipSpeedMult;
 
-            const double targetLeft  = applyDeadband(Controller1.Axis3.value()) * effectiveScale;
-            const double targetRight = applyDeadband(Controller1.Axis2.value()) * effectiveScale;
+            const int rawLeft  = applyDeadband(Controller1.Axis3.value());
+            const int rawRight = applyDeadband(Controller1.Axis2.value());
+
+            // When driveReversed is active (double-tap A), flip front/back of tank drive
+            // (negate & swap sides so forward drives the opposite way and turns stay natural).
+            const double targetLeft  = (driveReversed ? -rawRight : rawLeft)  * effectiveScale;
+            const double targetRight = (driveReversed ? -rawLeft  : rawRight) * effectiveScale;
 
             const double baseSlewStep  = getAntiTipDriveSlewRate(dr4bPosDeg) * loopDtSec;
             const double brakeSlewStep = baseSlewStep * DRIVE_BRAKE_SLEW_MULTIPLIER;
@@ -228,6 +259,8 @@ void usercontrol(void) {
             double targetDr4bPct   = 0.0;
 
             if (upPressed && !downPressed && dr4bPosDeg < DR4B_MAX_LIMIT_DEG) {
+                manualDownWasPressed    = false;
+                manualDownBottomLatched = false;
                 double upSpeed = DR4B_MANUAL_UP_SPEED_PERCENT;
                 const double distToTop = DR4B_MAX_LIMIT_DEG - dr4bPosDeg;
                 if (distToTop < DR4B_SOFT_LIMIT_ZONE_DEG) {
@@ -237,16 +270,61 @@ void usercontrol(void) {
                 }
                 targetDr4bPct = upSpeed;
             } else if (downPressed && !upPressed) {
-                double downSpeed = DR4B_MANUAL_DOWN_SPEED_PERCENT;
-                if (dr4bPosDeg < DR4B_SOFT_LIMIT_ZONE_DEG) {
-                    const double ratio = clampPercent(dr4bPosDeg / DR4B_SOFT_LIMIT_ZONE_DEG, 0.0, 1.0);
-                    downSpeed = DR4B_SOFT_ZONE_MIN_SPEED_PCT +
-                                ratio * (DR4B_MANUAL_DOWN_SPEED_PERCENT - DR4B_SOFT_ZONE_MIN_SPEED_PCT);
+                const double nowMs       = Brain.Timer.time(msec);
+                const double curLeftRaw  = Dr4bLeftMotor.position(degrees);
+                const double curRightRaw = Dr4bRightMotor.position(degrees);
+
+                if (!manualDownWasPressed) {
+                    manualDownWasPressed    = true;
+                    manualDownBottomLatched = false;
+                    manualDownStartMs       = nowMs;
+                    manualDownCheckMs       = nowMs;
+                    manualDownLastLeftRaw   = curLeftRaw;
+                    manualDownLastRightRaw  = curRightRaw;
                 }
-                targetDr4bPct = -downSpeed;
+
+                if (!manualDownBottomLatched) {
+                    if (nowMs - manualDownStartMs < DR4B_BOTTOM_STALL_GRACE_MS) {
+                        manualDownLastLeftRaw  = curLeftRaw;
+                        manualDownLastRightRaw = curRightRaw;
+                        manualDownCheckMs      = nowMs;
+                    } else if (nowMs - manualDownCheckMs >= DR4B_BOTTOM_STALL_TIME_MS) {
+                        const double movedL = curLeftRaw  - manualDownLastLeftRaw;
+                        const double movedR = curRightRaw - manualDownLastRightRaw;
+                        const double absL   = (movedL < 0.0) ? -movedL : movedL;
+                        const double absR   = (movedR < 0.0) ? -movedR : movedR;
+
+                        if (absL < DR4B_HOMING_STALL_DEG && absR < DR4B_HOMING_STALL_DEG) {
+                            // Seated firmly on physical bottom stop: re-zero cleanly and stop pushing
+                            zeroDr4bHere();
+                            dr4bBottomConfirmed     = true;
+                            manualDownBottomLatched = true;
+                        } else {
+                            manualDownLastLeftRaw  = curLeftRaw;
+                            manualDownLastRightRaw = curRightRaw;
+                            manualDownCheckMs      = nowMs;
+                        }
+                    }
+
+                    if (!manualDownBottomLatched) {
+                        double downSpeed = DR4B_MANUAL_DOWN_SPEED_PERCENT;
+                        if (dr4bPosDeg < DR4B_SOFT_LIMIT_ZONE_DEG) {
+                            const double ratio = clampPercent(dr4bPosDeg / DR4B_SOFT_LIMIT_ZONE_DEG, 0.0, 1.0);
+                            downSpeed = DR4B_SOFT_ZONE_MIN_SPEED_PCT +
+                                        ratio * (DR4B_MANUAL_DOWN_SPEED_PERCENT - DR4B_SOFT_ZONE_MIN_SPEED_PCT);
+                        }
+                        targetDr4bPct = -downSpeed;
+                    }
+                }
+            } else {
+                manualDownWasPressed    = false;
+                manualDownBottomLatched = false;
             }
 
             updateDr4bSmoothOutput(targetDr4bPct, loopDtSec);
+        } else {
+            manualDownWasPressed    = false;
+            manualDownBottomLatched = false;
         }
 
         // Sleep 20 ms per official VEX Competition Template to prevent starving VEXos tasks
@@ -273,7 +351,8 @@ int main() {
 
     // Bind driver control button callbacks once (all guarded by canRunDriverControl())
     CLAW_TOGGLE_BUTTON.pressed(onClawXPressed);
-    MACRO_PUSH_BUTTON.pressed(onPushMacroAPressed);
+    DRIVE_REVERSE_BUTTON.pressed(onDriveReverseAPressed);
+    // MACRO_PUSH_BUTTON.pressed(onPushMacroAPressed); // Commented out (Macro A disabled)
     ROTATION_TOGGLE_BUTTON.pressed(toggleRotation);
     ROTATION_HOME_BUTTON.pressed(rotateToHome);
     SPEED_UP_BUTTON.pressed(increaseSpeed);

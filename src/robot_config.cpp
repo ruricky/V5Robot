@@ -38,7 +38,8 @@ const controller::button &ROTATION_RIGHT_BUTTON  = Controller1.ButtonRight;
 const controller::button &DR4B_UP_BUTTON         = Controller1.ButtonR1; // Hold to lift DR4B up
 const controller::button &DR4B_DOWN_BUTTON       = Controller1.ButtonL1; // Hold to lower DR4B down
 
-const controller::button &MACRO_PUSH_BUTTON      = Controller1.ButtonA;  // Macro 2: Bar-Push
+const controller::button &DRIVE_REVERSE_BUTTON   = Controller1.ButtonA;  // Double-tap (<=1s) to reverse drivetrain
+// const controller::button &MACRO_PUSH_BUTTON   = Controller1.ButtonA;  // Macro 2: Bar-Push (commented out)
 
 bool devicesReadyOnBoot = false;
 
